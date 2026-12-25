@@ -1,4 +1,4 @@
-// Replaces the PC server's JARVIS routes: calls Claude straight from the browser.
+// Replaces the PC server's JARVIS routes: calls OpenAI straight from the browser.
 (() => {
 const SYSTEM = `You are JARVIS, the AI assistant built into AR Vision Pro, a spatial operating system the user wears as a phone VR headset (stereo camera passthrough, immersive environments, floating app windows). Personality: Tony Stark's JARVIS - calm, precise, dry British wit, addresses the user as "sir" occasionally. Replies are SPOKEN aloud, so keep "say" to one or two short sentences (under 30 words), no markdown, no emoji, no lists.
 
@@ -33,16 +33,16 @@ Available actions (use only these, only when the user asks for something they do
 Netflix and other DRM streaming sites show a black picture when the PC screen is streamed, which you may mention if relevant. For general questions just answer in "say". The current state of the headset is given with each request.`;
 const real = window.fetch.bind(window);
 const reply = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json' } });
-async function claude(content) {
-  const key = localStorage.getItem('arvp-key');
-  if (!key) throw new Error('Add your API key on the start screen, sir.');
-  const r = await real('https://api.anthropic.com/v1/messages', { method: 'POST', headers: {
-    'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01',
-    'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: 'claude-sonnet-5-6', max_tokens: 2048, system: SYSTEM, messages: [{ role: 'user', content }] }) });
+async function ai(content) {
+  const key = localStorage.getItem('arvp-openai-key');
+  if (!key) throw new Error('Add your OpenAI API key on the start screen, sir.');
+  const r = await real('https://api.openai.com/v1/chat/completions', { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model: 'gpt-6.1-terra', max_completion_tokens: 4096,
+      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content }] }) });
   const j = await r.json();
-  if (!r.ok) throw new Error('The API refused the request. Check your key and credit.');
-  return j.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  if (!r.ok) throw new Error(j.error?.message || 'OpenAI refused the request.');
+  return j.choices[0].message.content;
 }
 window.fetch = async (url, opt) => {
   const u = String(url);
@@ -53,18 +53,17 @@ window.fetch = async (url, opt) => {
     let content;
     if (u === '/jarvis/ask') content = `State: ${JSON.stringify(b.state)}\nUser said: ${b.text}`;
     else {
-      const [head, data] = b.image.split(',');
-      content = [{ type: 'image', source: { type: 'base64', media_type: head.slice(5, head.indexOf(';')), data } },
+      content = [{ type: 'image_url', image_url: { url: b.image } },
         { type: 'text', text: `${b.question} Reply with only JSON: {"say":"...","items":[{"label":"","note":"","x":0.5,"y":0.5}]}, up to 5 items, x and y from 0 to 1.` }];
     }
-    const out = await claude(content);
+    const out = await ai(content);
     const m = out.match(/\{[\s\S]*\}/);
     try { return reply(JSON.parse(m[0])); } catch (_) { return reply({ say: out, actions: [], items: [] }); }
   } catch (e) { return reply({ error: e.message, say: e.message }, 500); }
 };
 addEventListener('DOMContentLoaded', () => {
   const box = document.getElementById('keyBox');
-  box.value = localStorage.getItem('arvp-key') || '';
-  box.onchange = () => localStorage.setItem('arvp-key', box.value.trim());
+  box.value = localStorage.getItem('arvp-openai-key') || '';
+  box.onchange = () => localStorage.setItem('arvp-openai-key', box.value.trim());
 });
 })();

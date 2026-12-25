@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AR Vision Pro · Share screen</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#121a66;color:#f4f6ff;display:grid;place-items:center;min-height:100vh;margin:0}
+main{max-width:420px;padding:24px}h1{font-size:44px;margin:0 0 8px}
+input,button{width:100%;box-sizing:border-box;font:inherit;font-size:24px;padding:14px;margin-top:12px;border-radius:12px;border:0;text-align:center}
+button{background:#ffb52e;color:#121a66;font-weight:700;cursor:pointer}
+</style></head><body><main>
+<h1>Share screen</h1><p>Open PC Screen in your headset, then type its 6-digit code.</p>
+<input id="code" inputmode="numeric" maxlength="7" placeholder="Enter code" aria-label="6-digit code">
+<button id="go">Share screen</button><p id="status" role="status"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const say = (t) => { $('status').textContent = t; };
+let stream, peer;
+function stop(msg) { if (stream) stream.getTracks().forEach((t) => t.stop()); if (peer) peer.destroy(); stream = peer = null; $('go').textContent = 'Share screen'; say(msg); }
+$('go').onclick = async () => {
+  if (stream) return stop('Sharing stopped.');
+  const code = $('code').value.replace(/\D/g, '');
+  if (code.length !== 6) return say('Enter all 6 digits.');
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: true }); }
+  catch (e) { return say('Screen sharing was cancelled or is not supported here.'); }
+  stream.getVideoTracks()[0].onended = () => stop('Sharing stopped.');
+  $('go').textContent = 'Stop sharing'; say('Connecting…');
+  peer = new Peer();
+  peer.on('error', (e) => stop(e.type === 'peer-unavailable' ? 'Code not found. Check the headset.' : 'Connection failed. Try again.'));
+  peer.on('open', () => {
+    const call = peer.call('arvp-screen-' + code, stream);
+    call.on('close', () => stop('The headset closed the connection.'));
+    call.on('iceStateChanged', (s) => { if (s === 'connected') say('Connected.'); if (['failed', 'disconnected'].includes(s)) stop('Connection lost.'); });
+  });
+};
+</script></body></html>

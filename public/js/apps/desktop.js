@@ -58,8 +58,14 @@ export function createDesktop(ctx) {
       lines.forEach((l, i) => c.fillText(l, W / 2, H * 0.48 + i * 3.6 * u));
     });
   }
-  const WAIT_MSG = 'On your PC, open  https://localhost:8443/desktop.html\nand click "Share screen" → Entire screen.\nSwitch on "Allow control from VR" to use the mouse.';
-  drawPlaceholder(WAIT_MSG);
+  // 6-digit code pairing (PeerJS): the laptop opens share.html and types this code.
+  let code = '';
+  let peer = null;
+  let call = null;
+  const waitMsg = () => (code
+    ? `Code:  ${code.slice(0, 3)} ${code.slice(3)}\nOn your laptop open this site + /share.html\nEnter the code and click "Share screen".`
+    : 'Getting your code…');
+  drawPlaceholder(waitMsg());
 
   function layout() {
     const s = SIZES[sizeIdx];
@@ -135,8 +141,8 @@ export function createDesktop(ctx) {
   }
   cast.on(async (m) => {
     if (m.type === 'desktop-join' && open) request();
-    else if (m.type === 'screen-status' && !m.sharing) { closePc(); drawPlaceholder(WAIT_MSG); }
-    else if (m.type === 'peer-leave' && m.role === 'desktop') { closePc(); drawPlaceholder(WAIT_MSG); }
+    else if (m.type === 'screen-status' && !m.sharing) { closePc(); drawPlaceholder(waitMsg()); }
+    else if (m.type === 'peer-leave' && m.role === 'desktop') { closePc(); drawPlaceholder(waitMsg()); }
     else if (m.type === 'screen-offer') {
       closePc();
       remoteSet = false;
@@ -150,7 +156,7 @@ export function createDesktop(ctx) {
       pc.onicecandidate = (e) => { if (e.candidate) cast.send(from, { type: 'screen-ice', candidate: e.candidate.toJSON() }); };
       pc.onconnectionstatechange = () => {
         if (pc && pc.connectionState === 'connected') { connected = true; ctx.toast('🖥️ PC screen connected', 1800); }
-        if (pc && ['failed', 'closed'].includes(pc.connectionState)) { closePc(); drawPlaceholder(WAIT_MSG); }
+        if (pc && ['failed', 'closed'].includes(pc.connectionState)) { closePc(); drawPlaceholder(waitMsg()); }
       };
       await pc.setRemoteDescription(m.sdp);
       remoteSet = true;
@@ -165,6 +171,40 @@ export function createDesktop(ctx) {
       else pending.push(m.candidate);
     }
   });
+  async function host() {
+    if (peer && !peer.destroyed) { if (peer.disconnected) peer.reconnect(); return; }
+    if (!window.Peer) {
+      await new Promise((ok, no) => {
+        const tag = document.createElement('script');
+        tag.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+        tag.onload = ok; tag.onerror = no;
+        document.head.appendChild(tag);
+      }).catch(() => drawPlaceholder('No internet. Close and reopen PC Screen.'));
+      if (!window.Peer) return;
+    }
+    if (peer && !peer.destroyed) return;
+    const next = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    peer = new window.Peer(`arvp-screen-${next}`);
+    peer.on('open', () => { code = next; if (!connected) drawPlaceholder(waitMsg()); });
+    peer.on('error', (e) => {
+      if (e.type === 'unavailable-id') { peer = null; host(); } else if (!connected) drawPlaceholder('Connection problem. Close and reopen PC Screen.');
+    });
+    peer.on('call', (incoming) => {
+      if (!open || call) { incoming.close(); return; }
+      call = incoming;
+      const end = () => { if (call !== incoming) return; call = null; connected = false; screenMat.opacity = 0; video.srcObject = null; drawPlaceholder(waitMsg()); };
+      incoming.answer();
+      incoming.on('stream', (stream) => {
+        if (video.srcObject === stream) return;
+        video.srcObject = stream;
+        video.play().catch(() => {});
+        connected = true;
+        ctx.toast('🖥️ Laptop screen connected', 1800);
+      });
+      incoming.on('close', end);
+      incoming.on('iceStateChanged', (st) => { if (['failed', 'closed', 'disconnected'].includes(st)) { incoming.close(); end(); } });
+    });
+  }
   video.addEventListener('loadedmetadata', () => {
     if (video.videoWidth && video.videoHeight) { aspect = video.videoWidth / video.videoHeight; layout(); }
   });
@@ -188,7 +228,7 @@ export function createDesktop(ctx) {
       presence.show();
       bar.redraw();
       layout();
-      if (!connected) request();
+      if (!connected) host();
       fetch('/pc/state').then((r) => r.json()).then((j) => { allowed = !!j.allowed; }).catch(() => {});
       ctx.sound.whoosh();
     },
@@ -197,10 +237,11 @@ export function createDesktop(ctx) {
       presence.hide();
       video.muted = true;
       if (cast.desktopId) cast.send(cast.desktopId, { type: 'screen-close' });
+      if (call) { call.close(); call = null; }
       closePc();
       video.pause();
       video.srcObject = null;
-      drawPlaceholder(WAIT_MSG);
+      drawPlaceholder(waitMsg());
     },
     openUrl(url) {
       fetch('/pc/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) })
