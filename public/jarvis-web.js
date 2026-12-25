@@ -1,4 +1,4 @@
-// Replaces the PC server's JARVIS routes: calls OpenAI straight from the browser.
+// Replaces the PC server's JARVIS routes: calls Gemini straight from the browser.
 (() => {
 const SYSTEM = `You are JARVIS, the AI assistant built into AR Vision Pro, a spatial operating system the user wears as a phone VR headset (stereo camera passthrough, immersive environments, floating app windows). Personality: Tony Stark's JARVIS - calm, precise, dry British wit, addresses the user as "sir" occasionally. Replies are SPOKEN aloud, so keep "say" to one or two short sentences (under 30 words), no markdown, no emoji, no lists.
 
@@ -34,15 +34,15 @@ Netflix and other DRM streaming sites show a black picture when the PC screen is
 const real = window.fetch.bind(window);
 const reply = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json' } });
 async function ai(content) {
-  const key = localStorage.getItem('arvp-openai-key');
-  if (!key) throw new Error('Add your OpenAI API key on the start screen, sir.');
-  const r = await real('https://api.openai.com/v1/chat/completions', { method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: 'gpt-6.1-terra', max_completion_tokens: 4096,
-      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content }] }) });
+  const key = localStorage.getItem('arvp-gemini-key');
+  if (!key) throw new Error('Add your Gemini API key on the start screen, sir.');
+  const parts = typeof content === 'string' ? [{ text: content }] : content;
+  const r = await real('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent', { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: 'user', parts }] }) });
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error?.message || 'OpenAI refused the request.');
-  return j.choices[0].message.content;
+  if (!r.ok) throw new Error(j.error?.message || 'Gemini refused the request.');
+  return (j.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
 }
 window.fetch = async (url, opt) => {
   const u = String(url);
@@ -53,8 +53,9 @@ window.fetch = async (url, opt) => {
     let content;
     if (u === '/jarvis/ask') content = `State: ${JSON.stringify(b.state)}\nUser said: ${b.text}`;
     else {
-      content = [{ type: 'image_url', image_url: { url: b.image } },
-        { type: 'text', text: `${b.question} Reply with only JSON: {"say":"...","items":[{"label":"","note":"","x":0.5,"y":0.5}]}, up to 5 items, x and y from 0 to 1.` }];
+      const [head, data] = b.image.split(',');
+      content = [{ inlineData: { mimeType: head.slice(5, head.indexOf(';')), data } },
+        { text: `${b.question} Reply with only JSON: {"say":"...","items":[{"label":"","note":"","x":0.5,"y":0.5}]}, up to 5 items, x and y from 0 to 1.` }];
     }
     const out = await ai(content);
     const m = out.match(/\{[\s\S]*\}/);
@@ -63,7 +64,7 @@ window.fetch = async (url, opt) => {
 };
 addEventListener('DOMContentLoaded', () => {
   const box = document.getElementById('keyBox');
-  box.value = localStorage.getItem('arvp-openai-key') || '';
-  box.onchange = () => localStorage.setItem('arvp-openai-key', box.value.trim());
+  box.value = localStorage.getItem('arvp-gemini-key') || '';
+  box.onchange = () => localStorage.setItem('arvp-gemini-key', box.value.trim());
 });
 })();
